@@ -13,13 +13,23 @@ struct AgentChip {
   bool available;
 };
 
+// Задача или напоминание для экрана «Модели и задачи»
+struct TaskItem {
+  String text;  // что сделать
+  String when;  // когда, например "через 5 мин"
+};
+
 enum class Status : uint8_t { Boot, Connecting, Offline, Idle, Listening, Thinking, Speaking, Sleep };
 
-enum class TouchEvent : uint8_t { None, Talk, SelectAgent, VolumeUp, VolumeDown };
+// NoteRecord — пользователь хочет записать заметку голосом (обрабатывает main.cpp)
+enum class TouchEvent : uint8_t { None, Talk, SelectAgent, VolumeUp, VolumeDown, NoteRecord };
 struct Touch {
   TouchEvent ev = TouchEvent::None;
   String agentId;
 };
+
+// Кнопки навигации: экран решает, что они делают
+enum class Key : uint8_t { Up, Down, Left, Right, Home, HomeLong };
 
 // forceCalibrate — заново откалибровать тачскрин (держать SW2 при включении)
 void begin(bool forceCalibrate);
@@ -40,7 +50,29 @@ void toast(const String& text, uint32_t color, uint32_t ms = 2500);
 void setLevels(float mic, float out);
 void setBacklight(uint8_t level);  // 0..255
 
-Touch loop();  // перерисовка + обработка касаний; вызывать часто
+// Текущее время: unix-секунды и смещение пояса (сек). Вызывать при welcome.
+void setClock(uint32_t epochSec, int32_t tzOffsetSec);
+
+// Задачи с сервера. До первого вызова показываются демо-задачи из кода.
+void setTasks(const std::vector<TaskItem>& list);
+
+// Погода: температура, код погоды (WMO из open-meteo), город
+void setWeather(int tempC, int code, const String& city);
+
+// Заметки с сервера (новые сверху)
+void setNotes(const std::vector<String>& list);
+
+// Таймер, поставленный голосом или сервером: секунды
+void startTimer(uint32_t seconds);
+
+// Навигация
+void key(Key k);
+void scrollBy(int dy);
+void nextScreen();
+void prevScreen();
+void goHome();
+
+Touch loop();  // перерисовка, игры, таймера и обработка касаний; вызывать часто
 
 uint32_t parseColor(const char* hex, uint32_t fallback);
 

@@ -4,8 +4,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadConfig, ConfigError } from './src/config.js';
 import { createServer } from './src/app.js';
-
+import { NotesStore } from './src/notes.js';
 const here = path.dirname(fileURLToPath(import.meta.url));
+const notes = new NotesStore();
 process.chdir(here);
 
 try {

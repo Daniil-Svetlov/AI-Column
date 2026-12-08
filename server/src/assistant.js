@@ -12,8 +12,8 @@ const now = () => performance.now();
 const ms = (a, b) => (a && b ? Math.round(b - a) : null);
 
 export class Assistant {
-  constructor({ config, registry, router, toolbox, stt, tts, store, timers, logger }) {
-    Object.assign(this, { config, registry, router, toolbox, stt, tts, store, timers, log: logger });
+  constructor({ config, registry, router, toolbox, stt, tts, store, timers, notes, logger }) {
+    Object.assign(this, { config, registry, router, toolbox, stt, tts, store, timers, notes, log: logger });
   }
 
   // ------------------------------------------------------------------ системный промпт и история
@@ -83,6 +83,9 @@ export class Assistant {
   handleUtterance(session, pcmBuffer, rate) {
     return this._startTurn(session, async (signal, turnId) => {
       const t0 = now();
+      const isNote = session.noteMode === true;
+      session.noteMode = false;
+
       const samples = normalizePeak(pcmBufferToInt16(pcmBuffer));
       const seconds = samples.length / rate;
       if (seconds < 0.3) {
@@ -108,8 +111,30 @@ export class Assistant {
         await this.say(session, 'Не расслышал. Повтори, пожалуйста.', { signal, turnId });
         return;
       }
+
+      if (isNote) {
+        await this._saveNote(session, text, { signal, turnId });
+        return;
+      }
       await this._runTurn(session, { text, t0, sttMs: ms(t0, tStt), signal, turnId });
     });
+  }
+
+  /** Заметка: сохраняем текст как есть, агента не вызываем. */
+  async _saveNote(session, text, { signal, turnId }) {
+    const clean = String(text || '').trim();
+    session.send({ type: 'transcript', text: clean });
+    if (!clean) {
+      await this.say(session, 'Не расслышал заметку, попробуй ещё раз.', { signal, turnId });
+      return;
+    }
+    this.notes.add(session.deviceId, clean);
+    session.send({ type: 'notes', items: this.notes.list(session.deviceId, 20).map((n) => n.text) });
+    this.store.saveTurn({
+      device_id: session.deviceId, ts: Date.now(), route_reason: 'note', user_text: clean, reply_text: '[заметка сохранена]',
+    });
+    this.log.info(`[${session.deviceId}] заметка сохранена: «${clean}»`);
+    await this.say(session, 'Записал заметку.', { signal, turnId });
   }
 
   /** Текстовый запрос (симулятор, веб-панель) — тот же путь, только без STT. */
@@ -239,6 +264,7 @@ export class Assistant {
           depth: 0,
           registry: this.registry,
           timers: this.timers,
+          notes: this.notes,
           config: this.config,
           signal,
           baseSystem: this.config.assistant.persona.replaceAll('{assistant}', this.config.assistant.name),

@@ -146,6 +146,35 @@ export class Toolbox {
           },
         });
       }
+            if (has('timer')) {
+        defs.push({
+          name: 'start_device_timer',
+          description: 'Запустить таймер прямо на экране колонки (цифры видны на экране). Используй, когда просят «таймер на N минут» и колонка рядом.',
+          parameters: {
+            type: 'object',
+            properties: { seconds: { type: 'integer', minimum: 1, maximum: 7200 } },
+            required: ['seconds'],
+            additionalProperties: false,
+          },
+        });
+      }
+      if (has('notes')) {
+        defs.push({
+          name: 'add_note',
+          description: 'Сохранить заметку. Используй, когда просят «запомни», «запиши», «заметка».',
+          parameters: {
+            type: 'object',
+            properties: { text: { type: 'string', description: 'Текст заметки' } },
+            required: ['text'],
+            additionalProperties: false,
+          },
+        });
+        defs.push({
+          name: 'list_notes',
+          description: 'Прочитать последние заметки колонки.',
+          parameters: { type: 'object', properties: {}, additionalProperties: false },
+        });
+      }
     }
     if (has('ask_agent') && (ctx.depth ?? 0) === 0 && others.length) {
       defs.push({
@@ -235,6 +264,31 @@ export class Toolbox {
   _tool_cancel_timers(_args, ctx) {
     const n = ctx.timers.cancelAll(ctx.session.deviceId);
     return n ? `Отменено таймеров: ${n}` : 'Активных таймеров нет';
+  }
+
+    _tool_start_device_timer({ seconds }, ctx) {
+    const sec = Math.max(1, Math.min(7200, Math.round(seconds)));
+    ctx.session.send({ type: 'timer', seconds: sec });
+    return `Таймер на экране на ${humanDuration(sec)}`;
+  }
+
+  _tool_add_note({ text }, ctx) {
+    const clean = String(text || '').trim();
+    if (!clean) return 'Пустая заметка, не сохраняю';
+    ctx.notes.add(ctx.session.deviceId, clean);
+    this._pushNotes(ctx);
+    return `Заметка сохранена: ${clean}`;
+  }
+
+  _tool_list_notes(_args, ctx) {
+    const items = ctx.notes.list(ctx.session.deviceId, 5);
+    if (!items.length) return 'Заметок нет';
+    return items.map((n, i) => `${i + 1}. ${n.text}`).join('. ');
+  }
+
+  _pushNotes(ctx) {
+    const items = ctx.notes.list(ctx.session.deviceId, 20).map((n) => n.text);
+    ctx.session.send({ type: 'notes', items });
   }
 
   _tool_switch_agent({ agent }, ctx) {

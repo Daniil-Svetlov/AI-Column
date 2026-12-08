@@ -31,6 +31,12 @@
 #define PIN_LED_DATA 2     // WS2812B через 74AHCT125
 #define PIN_BTN_TALK 42    // SW1: говорить / перебить
 #define PIN_BTN_MENU 41    // SW2: следующий агент; удержание — новый разговор
+// Кнопки навигации
+#define PIN_KEY_UP     40
+#define PIN_KEY_DOWN   21
+#define PIN_KEY_LEFT   47
+#define PIN_KEY_RIGHT  39
+#define PIN_KEY_HOME   38   // 48 совпадает с RGB-светодиодом на плате
 #define PIN_BAT_ADC 1      // делитель 100k/22k от VBAT
 
 // ── Звук ──

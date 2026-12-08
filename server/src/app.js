@@ -14,6 +14,7 @@ import { TimerManager } from './timers.js';
 import { Assistant } from './assistant.js';
 import { DeviceHub } from './hub.js';
 import { createHttpApp, extractToken, tokenOk } from './http.js';
+import { NotesStore } from './notes.js';
 
 const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 
@@ -27,6 +28,7 @@ const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.ur
 export async function createServer({ config, logger, healthChecks = true, fetchImpl } = {}) {
   const log = logger ?? createLogger(config.server.log_level, 'server');
   const store = await createStore(config.server.db_path, log);
+  const notes = new NotesStore({ logger: log.child('notes') });
   const registry = new AgentRegistry(config.agents, { logger: log.child('agent') });
   const router = new Router({ registry, routerConfig: config.router, logger: log.child('router') });
   const toolbox = new Toolbox({ config, fetchImpl, logger: log.child('tools') });
@@ -44,8 +46,8 @@ export async function createServer({ config, logger, healthChecks = true, fetchI
       else log.warn(`таймер для ${deviceId} сработал, но колонка не в сети`);
     },
   });
-  const assistant = new Assistant({ config, registry, router, toolbox, stt, tts, store, timers, logger: log.child('turn') });
-  hub = new DeviceHub({ assistant, registry, store, config, logger: log.child('ws') });
+  const assistant = new Assistant({ config, registry, router, toolbox, stt, tts, store, timers, notes, logger: log });
+  hub = new DeviceHub({ assistant, registry, store, config, logger: log.child('ws'), notes });
 
   const app = createHttpApp({ config, hub, assistant, registry, store, stt, tts, version: pkg.version, logger: log.child('http') });
   const server = http.createServer(app);

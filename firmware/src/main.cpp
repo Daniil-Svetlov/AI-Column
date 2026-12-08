@@ -37,6 +37,14 @@ struct AgentInfo {
 State state = State::Connecting;
 Button btnTalk(PIN_BTN_TALK, 60000);  // «долгое» событие не нужно: удержание ловим через heldMs()
 Button btnMenu(PIN_BTN_MENU, 900);
+Button btnUp(PIN_KEY_UP, 800);
+Button btnDown(PIN_KEY_DOWN, 800);
+Button btnLeft(PIN_KEY_LEFT, 800);
+Button btnRight(PIN_KEY_RIGHT, 800);
+Button btnHome(PIN_KEY_HOME, 800);
+uint32_t lastRepUp = 0, lastRepDown = 0;
+bool homeLongSent = false;  // удержание HOME уже отправлено, отпускание его не повторяет
+bool noteMode = false;
 Preferences prefs;
 
 std::vector<AgentInfo> agents;
@@ -58,7 +66,6 @@ uint32_t lastStatusSent = 0;
 uint32_t lastActivity = 0;
 uint32_t volumeChangedAt = 0;
 bool volumeDirty = false;
-uint8_t backlight = 0;
 uint32_t lastConnUi = 0;
 uint32_t lastIndicators = 0;
 
@@ -171,6 +178,7 @@ void startListening(bool holdKnown) {
   JsonDocument d;
   d["type"] = "listen_start";
   d["agent"] = selectedAgent;
+    d["mode"] = noteMode ? "note" : "chat";
   net::sendJson(d);
   audio::startCapture();
   vad.endSilenceMs = VAD_END_SILENCE_MS;
@@ -237,6 +245,51 @@ void tickListening() {
   if (now - listenStartedAt > maxUtteranceMs) finishListening(true);
 }
 
+// ─────────────────────────────────────────────────────────────── кнопки навигации
+
+void actUp() { ui::key(ui::Key::Up); }
+void actDown() { ui::key(ui::Key::Down); }
+void actLeft() { ui::key(ui::Key::Left); }
+void actRight() { ui::key(ui::Key::Right); }
+
+// Вверх/вниз: шаг при нажатии, повтор при удержании
+void keyScroll(Button& b, uint32_t& lastRep, void (*action)()) {
+  Button::Event ev = b.poll();
+  uint32_t now = millis();
+  if (ev == Button::kPressed) {
+    action();
+    lastRep = now;
+    lastActivity = now;
+  } else if (b.isDown() && b.heldMs() > 400 && now - lastRep > 120) {
+    action();
+    lastRep = now;
+  }
+}
+
+// Влево, вправо: одно срабатывание на нажатие
+void keyTap(Button& b, void (*action)()) {
+  if (b.poll() == Button::kPressed) {
+    action();
+    lastActivity = millis();
+  }
+}
+
+// HOME: короткое нажатие — по отпусканию, удержание — отдельное событие.
+// Флаг не даёт отпусканию после удержания отправить второе событие.
+void handleHome() {
+  Button::Event ev = btnHome.poll();
+  if (ev == Button::kPressed) {
+    homeLongSent = false;
+  } else if (ev == Button::kLongPress) {
+    homeLongSent = true;
+    ui::key(ui::Key::HomeLong);
+    lastActivity = millis();
+  } else if (ev == Button::kReleased && !homeLongSent) {
+    ui::key(ui::Key::Home);
+    lastActivity = millis();
+  }
+}
+
 // ─────────────────────────────────────────────────────────────── сервер
 
 void onServerMessage(JsonDocument& doc) {
@@ -256,6 +309,8 @@ void onServerMessage(JsonDocument& doc) {
       else selectAgent(serverAgent, false);
       if (doc["volume"].is<int>()) setVolume(doc["volume"].as<int>(), false);
       maxUtteranceMs = (doc["max_utterance_seconds"] | (MAX_UTTERANCE_MS / 1000)) * 1000;
+      uint32_t epoch = doc["time"] | 0;
+      if (epoch > 1600000000u) ui::setClock(epoch, doc["tz_offset"] | 0);
       String name = doc["assistant"] | "AI-Column";
       setState(State::Idle, "Я " + name + ". SW1 — говорить, SW2 — сменить агента");
     }
@@ -296,6 +351,14 @@ void onServerMessage(JsonDocument& doc) {
   } else if (!strcmp(type, "alert")) {
     leds::flashAlert(0xFF7000, 3000);
     ui::toast(doc["text"] | "Напоминание", kColorWarn, 6000);
+      } else if (!strcmp(type, "weather")) {
+    ui::setWeather(doc["temp"] | 0, doc["code"] | 0, String(doc["city"] | ""));
+  } else if (!strcmp(type, "notes")) {
+    std::vector<String> list;
+    for (JsonVariant v : doc["items"].as<JsonArray>()) list.push_back(String(v | ""));
+    ui::setNotes(list);
+  } else if (!strcmp(type, "timer")) {
+    ui::startTimer(doc["seconds"] | 0);
   } else if (!strcmp(type, "error")) {
     ui::toast(doc["message"] | "Ошибка", kColorError, 3500);
     leds::flashAlert(kColorError, 500);
@@ -356,6 +419,11 @@ void setup() {
 
   btnTalk.begin();
   btnMenu.begin();
+  btnUp.begin();
+  btnDown.begin();
+  btnLeft.begin();
+  btnRight.begin();
+  btnHome.begin();
   bool recalibrate = btnMenu.isDown();  // SW2 зажата при включении — калибровка тача
 
   leds::begin();
@@ -386,7 +454,7 @@ void loop() {
   net::loop();
   uint32_t now = millis();
 
-  // ── кнопки ──
+  // ── кнопка разговора (SW1) ──
   Button::Event talk = btnTalk.poll();
   if (talk == Button::kPressed) {
     if (state == State::Listening) {
@@ -408,6 +476,7 @@ void loop() {
     }
   }
 
+  // ── кнопка агента (SW2) ──
   Button::Event menu = btnMenu.poll();
   if (menu == Button::kReleased && state != State::Connecting) {
     nextAgent();
@@ -416,6 +485,13 @@ void loop() {
     ui::clearConversation();
     ui::toast("Новый разговор", kColorOk, 1500);
   }
+
+  // ── стрелки и HOME ──
+  keyScroll(btnUp, lastRepUp, actUp);
+  keyScroll(btnDown, lastRepDown, actDown);
+  keyTap(btnLeft, actLeft);
+  keyTap(btnRight, actRight);
+  handleHome();
 
   // ── тачскрин ──
   ui::Touch t = ui::loop();
@@ -428,6 +504,13 @@ void loop() {
     case ui::TouchEvent::SelectAgent:
       selectAgent(t.agentId, true);
       break;
+    case ui::TouchEvent::NoteRecord:
+      if (state == State::Idle) {
+        noteMode = true;
+        startListening(false);
+        noteMode = false;
+      }
+    break;
     case ui::TouchEvent::VolumeUp:
       setVolume(audio::volume() + 10, true);
       break;
@@ -444,8 +527,8 @@ void loop() {
       if (now - lastConnUi > 500) {
         lastConnUi = now;
         ui::setStatus(net::wifiConnected() ? ui::Status::Offline : ui::Status::Connecting,
-                    net::wifiConnected() ? (net::serverAddress().length() ? String("Сервер " + net::serverAddress() + " не отвечает") : String("Ищу сервер в сети…"))
-                                         : String("Подключаюсь к Wi-Fi…"));
+                      net::wifiConnected() ? (net::serverAddress().length() ? String("Сервер " + net::serverAddress() + " не отвечает") : String("Ищу сервер в сети…"))
+                                           : String("Подключаюсь к Wi-Fi…"));
       }
       break;
     case State::Listening:
@@ -468,7 +551,8 @@ void loop() {
       break;
   }
 
-  // ── батарея, индикаторы, подсветка ──
+  // ── батарея, индикаторы ──
+  // Яркость и гашение экрана теперь ведёт display.cpp по настройкам.
   battery::loop();
   if (now - lastIndicators > 1000) {
     lastIndicators = now;
@@ -480,11 +564,6 @@ void loop() {
   leds::loop(audio::micLevel(), audio::outLevel());
   if (battery::critical()) goToSleep();
 
-  uint8_t wantLight = (state == State::Idle && now - lastActivity > 60000) ? 40 : 200;
-  if (wantLight != backlight) {
-    backlight = wantLight;
-    ui::setBacklight(backlight);
-  }
   if (net::serverConnected() && now - lastStatusSent > STATUS_INTERVAL_MS) {
     lastStatusSent = now;
     sendStatus();

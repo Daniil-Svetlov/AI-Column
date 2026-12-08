@@ -1,13 +1,17 @@
 // Подключения колонок по WebSocket. Протокол описан в docs/API.md.
 import { DeviceSession } from './session.js';
+import { getWeather } from './weather.js';
 
 export const PROTOCOL_VERSION = 1;
 
 export class DeviceHub {
-  constructor({ assistant, registry, store, config, logger }) {
-    Object.assign(this, { assistant, registry, store, config, log: logger });
+    constructor({ assistant, registry, store, config, logger, notes }) {
+    Object.assign(this, { assistant, registry, store, config, log: logger, notes });
     this.sessions = new Map();
     registry.onChange(() => this.broadcastAgents());
+        // погода обновляется раз в 15 минут для всех подключённых колонок
+    this.weatherTimer = setInterval(() => this.broadcastWeather(), 15 * 60 * 1000);
+    this.weatherTimer.unref?.();
   }
 
   agentsForDevice() {
@@ -68,6 +72,19 @@ export class DeviceHub {
     return session;
   }
 
+    async sendWeather(session) {
+    try {
+      const w = await getWeather(this.config.tools?.weather?.default_city);
+      session.send({ type: 'weather', temp: w.temp, code: w.code, city: w.city });
+    } catch (e) {
+      this.log.warn(`погода: ${e.message}`);
+    }
+  }
+
+  broadcastWeather() {
+    for (const s of this.sessions.values()) this.sendWeather(s);
+  }
+
   _welcome(session) {
     session.send({
       type: 'welcome',
@@ -78,6 +95,8 @@ export class DeviceHub {
       volume: session.volume,
       play_rate: session.playRate,
       max_utterance_seconds: this.config.assistant.max_utterance_seconds,
+      time: Math.floor(Date.now() / 1000),
+      tz_offset: -new Date().getTimezoneOffset() * 60,
     });
   }
 
@@ -112,11 +131,14 @@ export class DeviceHub {
         this.store.upsertDevice({ id: session.deviceId, fw: session.fw, agent: session.agent, volume: session.volume });
         this.log.info(`[${session.deviceId}] hello: прошивка ${session.fw}, микрофон ${session.micRate} Гц, динамик ${session.playRate} Гц`);
         this._welcome(session);
+        this.sendWeather(session);
+        session.send({ type: 'notes', items: this.notes.list(session.deviceId, 20).map((n) => n.text) });
         break;
       }
       case 'listen_start': {
         this.assistant.cancelTurn(session, 'начали говорить заново');
         session.utterance = { chunks: [], bytes: 0, startedAt: Date.now() };
+        session.noteMode = msg.mode === 'note';
         session.state = 'listening';
         break;
       }
@@ -155,6 +177,7 @@ export class DeviceHub {
   }
 
   closeAll() {
+        clearInterval(this.weatherTimer);
     for (const s of this.sessions.values()) {
       this.assistant.cancelTurn(s, 'сервер останавливается');
       s.ws.close(1001, 'server shutdown');
